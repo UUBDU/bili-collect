@@ -15,7 +15,7 @@ permissions:
 jobs:
   collect:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
 
@@ -24,9 +24,12 @@ jobs:
           python-version: "3.11"
 
       - name: Collect
-        run: python collector.py --discover 1,3,4
+        env:
+          BILI_COOKIE: ${{ secrets.BILI_COOKIE }}
+        run: python collector.py --discover 1,3 --limit 300 --budget 1500 --workers 2
 
       - name: Commit data
+        if: always()
         run: |
           git config user.name "bili-collector"
           git config user.email "actions@users.noreply.github.com"
