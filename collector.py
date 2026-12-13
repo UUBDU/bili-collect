@@ -102,6 +102,9 @@ def fetch_video(bvid: str, retries: int = 2) -> tuple[dict | None, str]:
                 "pubdate": d.get("pubdate"),
                 "duration": d.get("duration"),
                 "tname": d.get("tname"),
+                "owner_mid": (d.get("owner") or {}).get("mid"),
+                "owner_name": (d.get("owner") or {}).get("name"),
+                "pic": d.get("pic"),
             }, "ok")
         if code == -412:
             return (None, "blocked")
@@ -120,9 +123,23 @@ def _parse_items(js: dict) -> list[dict]:
     return []
 
 
-def discover(rids: list[int], tracked: dict) -> int:
+def discover(rids: list[int], tracked: dict, max_new: int = 200) -> int:
+    """从分区「最新投稿」发现新视频，并受每日新增上限约束。"""
     added = 0
+    today = datetime.now().date()
+    already = sum(
+        1 for m in tracked.values()
+        if m.get("first_seen") and datetime.fromtimestamp(int(m["first_seen"])).date() == today
+    )
+    quota = max(0, max_new - already)
+    if quota <= 0:
+        print(f"  [discover] 今日已纳入 {already} 条，达到上限 {max_new}，本轮不再发现")
+        return 0
+    print(f"  [discover] 今日已纳入 {already} 条，本轮最多再收 {quota} 条")
+
     for rid in rids:
+        if added >= quota:
+            break
         items: list[dict] = []
         source = "newlist"
         for pn in (1, 2, 3):
@@ -146,8 +163,10 @@ def discover(rids: list[int], tracked: dict) -> int:
             except Exception as e:
                 print(f"  [discover] rid={rid} 排行榜失败: {e}", file=sys.stderr)
 
-        local = 0
+        before = added
         for it in items:
+            if added >= quota:
+                break
             bvid = it.get("bvid")
             if not bvid or bvid in tracked:
                 continue
@@ -160,9 +179,10 @@ def discover(rids: list[int], tracked: dict) -> int:
                 "last_ts": 0,
                 "done": False,
             }
-            local += 1
-        added += local
-        print(f"  [discover] rid={rid}（{source}）拿到 {len(items)} 条，新增 {local}")
+            added += 1
+        print(f"  [discover] rid={rid}（{source}）拿到 {len(items)} 条，新增 {added - before}")
+        if added >= quota:
+            print(f"  [discover] 达到每日上限 {max_new}，停止发现")
         time.sleep(0.5)
     return added
 
@@ -185,7 +205,7 @@ def save_tracked(tracked: dict) -> None:
     TRACKED.write_text(json.dumps(tracked, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
-def run(seeds: list[str], rids: list[int], limit: int, workers: int, budget: int) -> int:
+def run(seeds: list[str], rids: list[int], limit: int, workers: int, budget: int, max_new: int) -> int:
     DATA.mkdir(exist_ok=True)
     tracked = load_tracked()
 
@@ -194,7 +214,7 @@ def run(seeds: list[str], rids: list[int], limit: int, workers: int, budget: int
             tracked[bvid] = {"first_seen": now_ts(), "source": "seed",
                              "title": "", "last_ts": 0, "done": False}
     if rids:
-        discover(rids, tracked)
+        discover(rids, tracked, max_new)
     print(f"追踪表：{len(tracked)} 条")
 
     t = now_ts()
@@ -281,6 +301,7 @@ def main() -> int:
     ap.add_argument("--limit", type=int, default=300, help="本轮最多抓多少条（默认 300）")
     ap.add_argument("--budget", type=int, default=1200, help="本轮时间预算秒数（默认 1200）")
     ap.add_argument("--workers", type=int, default=4, help="并发线程数（默认 4）")
+    ap.add_argument("--max-new", type=int, default=200, help="每天最多纳入的新视频数（默认 200）")
     ap.add_argument("--selftest", action="store_true")
     args = ap.parse_args()
 
@@ -295,7 +316,7 @@ def main() -> int:
     if not seeds and not rids:
         print("没有数据源：用 --seed 或 --discover")
         return 2
-    return run(seeds, rids, args.limit, args.workers, args.budget)
+    return run(seeds, rids, args.limit, args.workers, args.budget, args.max_new)
 
 
 if __name__ == "__main__":
