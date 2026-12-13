@@ -26,7 +26,7 @@ jobs:
       - name: Collect
         env:
           BILI_COOKIE: ${{ secrets.BILI_COOKIE }}
-        run: python collector.py --discover 1,3 --limit 300 --budget 1500 --workers 2
+        run: python collector.py --discover 1 --limit 1200 --budget 1500 --workers 4 --max-new 300
 
       - name: Commit data
         if: always()
